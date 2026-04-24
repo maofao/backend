@@ -1,5 +1,6 @@
 import { relations } from 'drizzle-orm';
 import { permissions, rolePermissions, roles, userRoles } from './rbac';
+import { refreshTokens } from './refresh-tokens';
 import { persons, users } from './users-persons';
 
 export const usersRelations = relations(users, ({ one, many }) => ({
@@ -8,6 +9,14 @@ export const usersRelations = relations(users, ({ one, many }) => ({
     references: [persons.userId],
   }),
   userRoles: many(userRoles),
+  refreshTokens: many(refreshTokens),
+}));
+
+export const refreshTokensRelations = relations(refreshTokens, ({ one }) => ({
+  user: one(users, {
+    fields: [refreshTokens.userId],
+    references: [users.id],
+  }),
 }));
 
 export const personsRelations = relations(persons, ({ one }) => ({

@@ -8,6 +8,20 @@
       "when": 1777069157875,
       "tag": "0000_organic_shotgun",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1745606400000,
+      "tag": "0001_add_auth",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1777072193412,
+      "tag": "0002_tiresome_fabian_cortez",
+      "breakpoints": true
     }
   ]
 }

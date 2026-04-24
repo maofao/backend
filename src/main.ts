@@ -1,3 +1,4 @@
+import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import type { FastifyServerOptions } from 'fastify';
@@ -12,6 +13,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { cleanupOpenApiDoc } from 'nestjs-zod';
 import { AppModule } from './app.module';
 import { ApiErrorResponseDto } from './common/http/api-error.swagger';
+import { SWAGGER_ACCESS_COOKIE_AUTH } from './modules/auth/auth.constants';
 import { pickIncomingHeader } from './common/http/headers';
 import { FastifyLoggerAdapter } from './common/logging/fastify-logger.adapter';
 import { parseCorsOrigin } from './config/cors.util';
@@ -71,17 +73,41 @@ async function bootstrap() {
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   });
 
+  await fastify.register(cookie);
+
+  if (
+    resolvedEnv.COOKIE_SAME_SITE === 'none' &&
+    !(
+      resolvedEnv.NODE_ENV === 'production' ||
+      resolvedEnv.COOKIE_SECURE === 'true'
+    )
+  ) {
+    throw new Error(
+      'COOKIE_SAME_SITE=none requires HTTPS cookies: set COOKIE_SECURE=true or NODE_ENV=production',
+    );
+  }
+
   const openApiConfig = new DocumentBuilder()
     .setTitle('Backend API')
     .setDescription('HTTP API')
     .setVersion('1.0')
+    .addCookieAuth(SWAGGER_ACCESS_COOKIE_AUTH, {
+      type: 'apiKey',
+      in: 'cookie',
+      name: resolvedEnv.ACCESS_TOKEN_COOKIE_NAME,
+    })
     .build();
 
   const openApiDocument = SwaggerModule.createDocument(app, openApiConfig, {
     extraModels: [ApiErrorResponseDto],
   });
 
-  SwaggerModule.setup('api', app, cleanupOpenApiDoc(openApiDocument));
+  SwaggerModule.setup('api', app, cleanupOpenApiDoc(openApiDocument), {
+    swaggerOptions: {
+      persistAuthorization: true,
+      withCredentials: true,
+    },
+  });
 
   await app.listen(resolvedEnv.PORT, resolvedEnv.HOST);
   fastify.log.info(

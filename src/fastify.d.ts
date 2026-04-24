@@ -5,5 +5,6 @@ declare module 'fastify' {
   interface FastifyRequest {
     locale: SupportedLocale;
     requestId: string;
+    user?: { userId: string };
   }
 }
