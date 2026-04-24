@@ -1,0 +1,68 @@
+---
+description: Nest backend — модули, DRY, без комментариев в коде
+alwaysApply: true
+globs:
+  - src/**/*.ts
+---
+
+## Модульность
+
+- Новая бизнес-логика — в `src/modules/<feature>/`: рядом модуль Nest, контроллер(ы), сервис(ы), DTO этой фичи.
+- Корневой `AppModule` только импортирует feature-модули и регистрирует глобальные провайдеры (например `APP_PIPE`), без контроллеров и сервисов конкретных фич.
+
+## DRY
+
+- Одна Zod-схема — один источник правды; DTO через `createZodDto` и общие схемы выноси в переиспользуемое место (`src/common` или общий модуль схем), не дублируй валидацию и типы.
+- Повторяющуюся логику — в сервисы или небольшие функции в `common`, не копируй в контроллеры.
+
+## Ошибки HTTP
+
+- Глобальный `GlobalExceptionFilter`: единый JSON `{ statusCode, message, code, requestId, timestamp, details? }` (`ApiErrorBody`).
+- `ZodValidationException` (nestjs-zod) → 400, `code: VALIDATION_ERROR`, `message` из i18n (`errors.validation`), в `details.issues` — Zod issues.
+- Ошибки сериализации/декларации схемы Zod → 500, без утечки стека в production, `errors.internal` в `message`.
+- Прочие `HttpException` → их статус и тело; прочие `Error` → 500, в dev — текст исключения, в prod — `errors.internal`.
+- `x-request-id`: задаётся в Fastify (`genReqId` в `main.ts`); `LocaleInterceptor` синхронизирует `req.requestId` и заголовок ответа; в теле ошибки — то же значение.
+
+## Конфиг и HTTP-инфраструктура
+
+- Переменные окружения: Zod-схема [`src/config/env.schema.ts`](src/config/env.schema.ts), ранний разбор [`src/config/load-env.ts`](src/config/load-env.ts), глобальный [`EnvConfigModule`](src/config/env-config.module.ts) (`@nestjs/config`). Список полей — в [`.env.example`](.env.example).
+- В `main.ts`: лимит тела (`BODY_LIMIT_BYTES`), Pino-логгер Fastify (`LOG_LEVEL`, в production уровень не выше `info`), вне production при `LOG_PRETTY=true` — транспорт **`pino-pretty`** (цвета и читаемые строки), `LOG_PRETTY=false` — JSON в терминале; `app.useLogger(fastify.log)`, CORS (`CORS_ORIGIN`: `*` или список через запятую), `@fastify/helmet` (CSP отключён ради Swagger).
+- Swagger: DTO [`ApiErrorResponseDto`](src/common/http/api-error.swagger.ts) в `extraModels`; на [`AppController`](src/modules/app/app.controller.ts) — примеры ответов 400/500; на новых контроллерах при необходимости дублируй `@ApiResponse` или выноси базовый декоратор.
+
+## Common (листинги и i18n)
+
+- Пагинация: `PaginationQueryDto` / `createPaginationSchema` / `offsetFromPagination` из `src/common/pagination/pagination.ts`.
+- Сортировка: `createSortSchema(['field', ...], defaultField)` в фиче + `createZodDto` при необходимости DTO для query.
+- Поиск по строке: `SearchQueryDto` / `searchQuerySchema` из `src/common/filters/search.ts`; комбинируй с пагинацией через `z.object({...}).merge(...)`.
+- Локаль: глобальный `LocaleInterceptor` выставляет `req.locale` (`en` | `ru`) по заголовку `Accept-Language`; строки — `I18nService.t(key, req.locale)` и словарь `src/common/i18n/messages.ts` (добавляй ключи только с парами `en` + `ru`).
+- Реэкспорт: `src/common/index.ts`.
+
+## Комментарии
+
+- Не добавляй в код комментарии `//`, `/* */` и JSDoc для очевидного поведения; имена, сигнатуры и границы модулей должны быть самодостаточны.
+
+## Согласованность
+
+- Минимальный дифф под задачу; стиль импортов и форматирования как в существующих файлах проекта.
+
+## Drizzle и БД
+
+Структура проекта (корень репозитория):
+
+- `drizzle/` — сгенерированные миграции и meta (коммитить в git).
+- `drizzle.config.ts` — конфиг `drizzle-kit` (schema, out, postgres, `DATABASE_URL`).
+- `src/db/schema.ts` — единственный источник правды по таблицам и типам Drizzle.
+- `src/index.ts` — `pool`, `db` (drizzle instance) и реэкспорт схемы; строка подключения из валидированного `resolvedEnv.DATABASE_URL`.
+- `.env` / `.env.example` — `DATABASE_URL` для локальной разработки и документации.
+
+Скрипты: `npm run db:generate`, `db:migrate`, `db:push`, `db:studio`. Новые таблицы — только в `schema.ts` или вынесенных из неё модулях с последующим импортом в `schema.ts`, без дублирования определений.
+
+## Репозитории (доступ к данным)
+
+- У Drizzle нет декоратора репозитория: это **обычные классы** с доступом к `db` (тип `NodePgDatabase<typeof schema>` или сузить схему при необходимости).
+- Размещение: рядом с фичей, например `src/modules/<feature>/<feature>.repository.ts` (при росте — подпапка `persistence/`).
+- **Контроллеры** не импортируют `db` и не вызывают репозиторий напрямую — только **сервис** фичи; сервис оркестрирует доменную логику и дергает один или несколько репозиториев.
+- **Репозиторий** отвечает только за чтение/запись в БД по смысловым методам (`findById`, `create`, `listBy…`), без HTTP и без Zod-DTO; сырые строки/фильтры инкапсулируй внутри.
+- Один репозиторий — **одна зона таблиц/агрегата**, без «божественного» репозитория на весь проект; общие запросы вынеси в общий репозиторий или хелпер в `common`, если реально переиспользуется.
+- Типы строк и вставок брать из **Drizzle** (`inferSelectModel`, `inferInsertModel` и т.п. по таблицам из `schema`), не дублируй структуру таблиц отдельными интерфейсами.
+- Регистрация в Nest: репозиторий — `provider` в модуле фичи; `db` передаётся через **инжект токена** (например `DRIZZLE`), провайдер которого объявлен в `DbModule` / корневом модуле один раз — не создавай `Pool`/`drizzle` в каждом репозитории.
